@@ -1,10 +1,12 @@
 # Zaptec EV Charger Balancing + Peak Limiting
 
+[![Tests](https://github.com/gustavzet/ha_zaptec_balancing_peak_limit/actions/workflows/tests.yml/badge.svg)](https://github.com/gustavzet/ha_zaptec_balancing_peak_limit/actions/workflows/tests.yml)
+
 A Home Assistant blueprint for Zaptec chargers that keeps your **hourly average power** under a target while charging as fast as that allows, with steady currents instead of constant up and down.
 
 It is made for grid tariffs that charge for your highest hourly peaks (effektavgift), such as Tekniska verken's average of the five highest hours per month. It also protects your main fuse and charger fuse, using the load balancing from [svenakela's Zaptec EV Charger Balancing](https://github.com/svenakela/ha/tree/main/zaptec).
 
-[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FYOUR_GITHUB_USERNAME%2Fha_zaptec_balancing_peak_limit%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fzaptec_balancing_peak_limit.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fgustavzet%2Fha_zaptec_balancing_peak_limit%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fzaptec_balancing_peak_limit.yaml)
 
 ## What it does
 
@@ -118,4 +120,4 @@ The tests run automatically on every push (GitHub Actions). They are a simulatio
 
 ## Credits and license
 
-Fuse balancing logic by [svenakela](https://github.com/svenakela/ha) (MIT). Peak limiting and the changes listed in [CHANGELOG.md](CHANGELOG.md) by YOUR_NAME. Released under the [MIT License](LICENSE).
+Fuse balancing logic by [svenakela](https://github.com/svenakela/ha) (MIT). Peak limiting and the changes listed in [CHANGELOG.md](CHANGELOG.md) by Gustav. Released under the [MIT License](LICENSE).
