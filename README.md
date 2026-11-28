@@ -120,4 +120,4 @@ The tests run automatically on every push (GitHub Actions). They are a simulatio
 
 ## Credits and license
 
-Fuse balancing logic by [svenakela](https://github.com/svenakela/ha) (MIT). Peak limiting and the changes listed in [CHANGELOG.md](CHANGELOG.md) by Gustav. Released under the [MIT License](LICENSE).
+Fuse balancing logic by [svenakela](https://github.com/svenakela/ha) (MIT). Peak limiting and the changes listed in [CHANGELOG.md](CHANGELOG.md) by gustavzet. Released under the [MIT License](LICENSE).

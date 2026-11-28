@@ -42,7 +42,7 @@ blueprint:
 
     - A Number helper (input_number) with your peak target in kW
   domain: automation
-  author: Gustav (peak limiting), based on svenakela's Zaptec EV Charger Balancing
+  author: gustavzet (peak limiting), based on svenakela's Zaptec EV Charger Balancing
   source_url: https://github.com/gustavzet/ha_zaptec_balancing_peak_limit/blob/main/blueprints/automation/zaptec_balancing_peak_limit.yaml
   input:
     # ---------- original inputs ----------
