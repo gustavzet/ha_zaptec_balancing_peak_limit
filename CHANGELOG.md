@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.1.0 (2026-11-28)
+
+### Added
+- **Advanced settings** in a collapsible section of the blueprint. All defaults match 1.0.0, so behaviour is unchanged unless you change them:
+  - **Write changes to the logbook** (on/off)
+  - **Planning margin** (0.1 kW per phase)
+  - **Sustained over-target delay** (3 min)
+  - **Tolerance** (0.03 kWh)
+  - **Immediate-reaction window** (last 9 min)
+  - **No start or step-up window** (last 10 min)
+  - **Grid voltage** (230 V)
+- A test scenario for non-default settings: a 5-minute delay with a 4-minute kettle gives one step down instead of a pause.
+
+### Changed
+- Requires Home Assistant 2024.6 or newer, for collapsible input sections.
+- The test harness caches compiled templates. A full test run takes seconds instead of about 6 minutes.
+- The test harness reads input defaults from the blueprint, including collapsible sections.
+
 ## 1.0.0 (2026-11-28)
 
 First release. Based on svenakela's [Zaptec EV Charger Balancing](https://github.com/svenakela/ha/tree/main/zaptec) (2024-01-05). The fuse balancing logic is kept, and hourly peak limiting is added on top.

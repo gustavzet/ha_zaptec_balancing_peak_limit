@@ -46,9 +46,24 @@ class Sim:
         self.bp = yaml.load(open(path), Loader=_L)
         self.v1 = self.bp['action'][0]['variables']
         self.v2 = self.bp['action'][1]['variables']
+        # input defaults, also from collapsible sections
+        self.defaults = {}
+        for k, v in self.bp['blueprint']['input'].items():
+            if isinstance(v, dict) and 'input' in v:
+                for k2, v2 in v['input'].items():
+                    self.defaults[k2] = v2.get('default')
+            elif isinstance(v, dict):
+                self.defaults[k] = v.get('default')
         trig = [t for t in self.bp['trigger'] if t.get('id') == 'sustained_over']
         self.trig_tpl = trig[0]['value_template'] if trig else None
-        self.trig_for = 180
+        tf = trig[0].get('for') if trig else None
+        if isinstance(tf, str) and tf.startswith('__in__'):
+            tf = self.defaults.get(tf[6:])
+        if isinstance(tf, dict):
+            self.trig_for = tf.get('hours', 0) * 3600 + tf.get('minutes', 0) * 60 + tf.get('seconds', 0)
+        else:
+            self.trig_for = 180
+        self._tpl_cache = {}
         self.mode = self.bp.get('mode', 'single')
         self.env = Environment()
         self.env.filters['float'] = jfloat
@@ -166,7 +181,22 @@ class Sim:
         )
 
     def render(self, tpl, ctx):
-        return ha_parse(self.env.from_string(str(tpl)).render(**ctx, **self.globals()))
+        key = str(tpl)
+        t = self._tpl_cache.get(key)
+        if t is None:
+            t = self._tpl_cache[key] = self.env.from_string(key)
+        return ha_parse(t.render(**ctx, **self.globals()))
+
+    def input_vars(self):
+        """Variables of the first action block that come straight from inputs (advanced settings)."""
+        out = {}
+        for k, v in self.v1.items():
+            if isinstance(v, str) and v.startswith('__in__'):
+                name = v[6:]
+                if name in self.defaults and self.defaults[name] is not None:
+                    out[k] = self.defaults[name]
+        out.update(getattr(self, 'overrides', {}))
+        return out
 
     def run_automation(self, trigger_id):
         # updated_on is stored in UTC naive in the Zaptec integration
@@ -181,6 +211,8 @@ class Sim:
             'binary_sensor_installation': 'binary_sensor.inst',
             'trigger': {'id': trigger_id},
         }
+        for k, v in self.input_vars().items():
+            ctx.setdefault(k, v)   # scenario settings (fuses) take precedence over defaults
         for k, tpl in self.v2.items():
             ctx[k] = self.render(tpl, ctx)
         new = int(str(ctx['new_limit']).split()[0])
@@ -195,7 +227,8 @@ class Sim:
         if not self.trig_tpl:
             return False
         ctx = {'t_energy': '__in__input_energy_this_hour', 't_total': '__in__input_total_power',
-               't_target': '__in__input_peak_target'}
+               't_target': '__in__input_peak_target',
+               't_tol': self.defaults.get('input_tolerance_kwh', 0.03)}
         return bool(self.render(self.trig_tpl, ctx))
 
     def run(self, minutes, events=None, step=5):

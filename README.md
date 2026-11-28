@@ -30,7 +30,7 @@ Every hour ends just under the target: 1.83–1.84 kWh. This is from the simulat
 
 ## Requirements
 
-- Home Assistant with the [Zaptec integration](https://github.com/custom-components/zaptec) 0.8.2 or newer
+- Home Assistant 2024.6 or newer, with the [Zaptec integration](https://github.com/custom-components/zaptec) 0.8.2 or newer
 - A HAN meter, for example a Slimmelezer, that provides:
   - current per phase (L1, L2, L3)
   - total import power (W or kW)
@@ -56,6 +56,8 @@ Every hour ends just under the target: 1.83–1.84 kWh. This is from the simulat
 | Energy this hour | The hourly Utility Meter helper |
 | Peak target | The Number helper |
 
+The **Advanced** section (collapsed) can be left as is. See [Advanced settings](#advanced-settings).
+
 4. If you used svenakela's original balancing blueprint, disable that automation. Two automations must not set the same charger current.
 
 ## Choosing the peak target
@@ -67,6 +69,22 @@ The fee is based on your highest hours, so charging below the level your house a
 - **Guest mode:** set the target to 20 kW to switch peak limiting off. Fuse protection still applies.
 
 If you use [EV Smart Charging](https://github.com/jonasbkarlsson/ev_smart_charging), set its charging speed (%/h) to what the car actually gets at your target, so it books enough hours.
+
+## Advanced settings
+
+All have defaults that match the recommended behaviour.
+
+| Setting | Default | When to change it |
+|---|---|---|
+| Write changes to the logbook | on | Turn off once everything works, to keep the logbook clean |
+| Planning margin | 0.1 kW per phase | Higher if your standby load varies a lot (fewer mid-hour drops, slightly slower charging) |
+| Sustained over-target delay | 3 min | Longer to ignore longer loads, e.g. 5 min for a 4-minute kettle |
+| Tolerance | 0.03 kWh | How far over the target an hour may end before it reacts or pauses |
+| Immediate-reaction window | 9 min | The last minutes of the hour with no delay before reacting |
+| No start or step-up window | 10 min | The last minutes of the hour with no new start or step-up |
+| Grid voltage | 230 V | Used to convert amps to kW |
+
+Two values are fixed on purpose: **6 A minimum**, from the charging standard, and **at least 5 minutes between increases**, as in the original blueprint, to spare the Zaptec cloud API.
 
 ## How it decides
 
@@ -80,8 +98,8 @@ expected at :00 = energy used this hour + power right now × time left
 |---|---|
 | New hour, or charging starts | Highest steady current for the rest of the hour (with a 0.1 kW margin per phase) |
 | Unused budget, at least 10 min left, 5 min since last change | Step up to the highest level that can be held until :00 |
-| Heading over the target for 3 minutes | Lower to what fits; pause if not even 6 A fits (unless 6 A ends within 0.03 kWh) |
-| Last 9 minutes and heading over | Same, but immediately |
+| Heading over the target for 3 minutes (the delay) | Lower to what fits; pause if not even 6 A fits (unless 6 A ends within the tolerance) |
+| Last 9 minutes (the window) and heading over | Same, but immediately |
 | Car waiting to start | Hold the start signal; only lower it if it no longer fits |
 | Main or charger fuse | Lower or stop immediately, as in the original |
 
@@ -104,12 +122,12 @@ house 0.3 kW, ph 1, plan 5 A, fit 6 A, fuse 15 A, target 1.84 kW, 0 min into hou
 
 - **A 3-phase car starts as if it were 1-phase.** The phase count is only known once it draws power, so it is corrected after about 2 minutes.
 - **Some hours can't stay under the target.** If the house alone uses more than the target, for example a dishwasher at the end of an hour, pausing the car can't keep the hour under it.
-- **Tolerance:** an hour can end up to about 0.03 kWh over the target.
+- **Tolerance:** an hour can end up to about 0.03 kWh over the target (the Tolerance setting).
 - **Changes are spaced out.** Zaptec changes are at least 5 minutes apart when raising, as in the original blueprint.
 
 ## Tests
 
-`tests/` contains a simulator that renders the blueprint's templates with Home Assistant-like type handling, and runs 17 scenarios: quiet night, evening load, dishwasher, kettles, guest mode with an oven on the car's phase, 3-phase guest cars, EV Smart Charging on/off, car full, unplugging, sensor dropouts, target changes, slow car start, and a late meter reset.
+`tests/` contains a simulator that renders the blueprint's templates with Home Assistant-like type handling, and runs 18 scenarios: quiet night, evening load, dishwasher, kettles, guest mode with an oven on the car's phase, 3-phase guest cars, EV Smart Charging on/off, car full, unplugging, sensor dropouts, target changes, slow car start, a late meter reset, and non-default advanced settings. A full run takes a few seconds.
 
 ```bash
 pip install pyyaml jinja2

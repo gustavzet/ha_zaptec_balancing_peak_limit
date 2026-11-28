@@ -129,6 +129,16 @@ def guest_3phase_low_target():
     s = Sim(PATH, target=5, car_phases=3, car_max=16); s.house_fn = profile(); s.run(90)
     return 'Guest 3-phase car, target 5 kW', s
 
+@scenario
+def custom_settings():
+    # Advanced inputs: 5 min delay ignores a 4 min kettle; logbook off
+    k = lambda t: (2.0, (0, 1, 0)) if between(t, 22*60+20, 22*60+24) else (0, None)
+    s = Sim(PATH); s.house_fn = profile(k)
+    s.trig_for = 300
+    s.overrides = {'_logbook': False}
+    s.run(60)
+    return 'Custom settings: 5 min delay, 4 min kettle at 22:20', s
+
 if __name__ == '__main__':
     hard = warn = 0
     for fn in S:
