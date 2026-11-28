@@ -1,0 +1,327 @@
+blueprint:
+  name: Zaptec EV Charger Balancing + Peak Limiting
+  description: >
+    # Zaptec load balancing with hourly peak limiting
+
+    Keeps your **hourly average power** under a target (for grid tariffs based
+    on hourly peaks, e.g. Tekniska verken effektavgift) while charging as fast
+    as that allows, with steady currents instead of constant up and down.
+
+    The main/charger fuse balancing is svenakela's "Zaptec EV Charger
+    Balancing" (2024-01-05), unchanged except for one bug fix (phase currents
+    are now compared as numbers, not as text).
+
+
+    ## Behaviour
+
+    - Each hour (or when charging starts) it picks the highest steady current
+      that uses the rest of the hour's budget, and holds it.
+
+    - Unused budget is used by stepping up to a level that can be held until
+      :00 (never in the last 10 minutes), so there are no short bursts.
+
+    - Short spikes (a kettle) are ignored. If the hour has been heading over
+      the target for 3 minutes, or at once in the last 9 minutes, the current
+      is lowered to what fits, or charging pauses if even 6 A does not fit.
+
+    - Fuse protection works as in the original and always has priority.
+
+    - Every change is written to the logbook with the reason.
+
+    See the README in the repository for setup and details.
+
+
+    ## Requirements
+
+    - Zaptec integration 0.8.2 or newer
+
+    - A HAN meter (e.g. Slimmelezer) with phase currents and total power
+
+    - A Utility Meter helper with an **hourly** cycle on your total imported
+      energy sensor
+
+    - A Number helper (input_number) with your peak target in kW
+  domain: automation
+  author: YOUR_NAME (peak limiting), based on svenakela's Zaptec EV Charger Balancing
+  source_url: https://github.com/YOUR_GITHUB_USERNAME/ha_zaptec_balancing_peak_limit/blob/main/blueprints/automation/zaptec_balancing_peak_limit.yaml
+  input:
+    # ---------- original inputs ----------
+    input_main_current_l1:
+      name: Current L1
+      description: Current sensor for main line phase 1 (e.g. sensor.current_phase_1).
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+              device_class: current
+    input_main_current_l2:
+      name: Current L2
+      description: Current sensor for main line phase 2.
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+              device_class: current
+    input_main_current_l3:
+      name: Current L3
+      description: Current sensor for main line phase 3.
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+              device_class: current
+    input_main_fuse:
+      name: Main Fuse Limit
+      description: Max current draw on your main fuse.
+      default: 20
+      selector:
+        number: { min: 16, max: 32, step: 1, unit_of_measurement: A, mode: slider }
+    input_safe_buffer:
+      name: Current Limit Main Safe Buffer
+      default: 2
+      selector:
+        number: { min: 0, max: 5, step: 1, unit_of_measurement: A, mode: slider }
+    input_charger_fuse:
+      name: Charger Fuse Limit
+      description: Max current for the charger fuse. MUST be lower than the main fuse.
+      default: 16
+      selector:
+        number: { min: 12, max: 25, step: 1, unit_of_measurement: A, mode: slider }
+    input_charger_safe_buffer:
+      name: Current Limit Charger Safe Buffer
+      default: 1
+      selector:
+        number: { min: 0, max: 5, step: 1, unit_of_measurement: A, mode: slider }
+
+    # ---------- peak limiting inputs ----------
+    input_total_power:
+      name: Total import power
+      description: Momentary import power from the HAN meter (W or kW, detected automatically).
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+              device_class: power
+    input_charge_power:
+      name: Charger power
+      description: Zaptec charger power sensor (W or kW, detected automatically).
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+              device_class: power
+    input_energy_this_hour:
+      name: Energy this hour
+      description: Utility Meter helper with hourly cycle on total imported energy (kWh).
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+    input_peak_target:
+      name: Peak target
+      description: input_number holding the max hourly average in kW.
+      selector:
+        entity:
+          filter:
+            - domain: [input_number, number]
+
+trigger_variables:
+  t_energy: !input input_energy_this_hour
+  t_total: !input input_total_power
+  t_target: !input input_peak_target
+
+trigger:
+  - platform: time_pattern
+    seconds: /20
+    id: tick
+  # The hour has been heading over the target for 3 minutes (not just a short spike)
+  - platform: template
+    id: sustained_over
+    value_template: >
+      {% set tp = states(t_total) | float(0) %}
+      {% set kw = tp / 1000 if state_attr(t_total, 'unit_of_measurement') == 'W' else tp %}
+      {% set s = now().minute * 60 + now().second %}
+      {# false during the first minute of each hour, so the 3-minute timer
+         never carries over from the previous hour #}
+      {{ s >= 60 and states(t_energy) | float(0) + kw * (3600 - s) / 3600 > states(t_target) | float(99) + 0.03 }}
+    for: "00:03:00"
+
+action:
+  - variables:
+      _main_current_l1: !input input_main_current_l1
+      _main_current_l2: !input input_main_current_l2
+      _main_current_l3: !input input_main_current_l3
+      _main_fuse: !input input_main_fuse
+      _charger_fuse: !input input_charger_fuse
+      _safe_buffer: !input input_safe_buffer
+      _charger_safe_buffer: !input input_charger_safe_buffer
+      _total_power: !input input_total_power
+      _charge_power: !input input_charge_power
+      _energy_hour: !input input_energy_this_hour
+      _peak_target: !input input_peak_target
+      my_device_id: "{{ integration_entities('zaptec') | first | device_id }}"
+      number_avail_curr: "{{ integration_entities('zaptec') | select('match', 'number.*available_current') | first }}"
+      sensor_charger_mode: "{{ integration_entities('zaptec') | select('match', 'sensor.*_charger_mode') | first }}"
+      binary_sensor_installation: "{{ integration_entities('zaptec') | select('match', 'binary_sensor.*_installation') | first }}"
+
+  - variables:
+      charger_state: "{{ states(sensor_charger_mode) }}"
+      charger_limit: "{{ states(number_avail_curr) | float(0) }}"
+      updates_ok: >
+        {% set updated_on = as_datetime(state_attr(binary_sensor_installation, 'updated_on')) %}
+        {{ updated_on is not none and utcnow().replace(tzinfo=None) - updated_on > timedelta(minutes=5) }}
+
+      # ---- original fuse balancing (unchanged logic) ----
+      fuse_out: >
+        {% set main_fuse = _main_fuse | float(0.0) %}
+        {% set charger_fuse = _charger_fuse | float(0.0) %}
+        {% set safe_buffer = _safe_buffer | float(2.0) %}
+        {% set charger_safe_buffer = _charger_safe_buffer | float(1.0) %}
+        {% set min_start_limit = 6 %}
+        {% set main_safe_level = main_fuse - safe_buffer %}
+        {% set charger_safe_level = charger_fuse - charger_safe_buffer %}
+        {# BUG FIX: convert to numbers before max (text compare made "9.1" > "16.2") #}
+        {% set current = [states(_main_current_l1), states(_main_current_l2), states(_main_current_l3)]
+                         | map('float', 0) | max %}
+        {% set limit = charger_limit %}
+        {% set prio = 666 %}
+        {% if charger_state == 'connected_charging' %}
+          {% if current > main_fuse or charger_limit > charger_fuse %}
+            {% set main_max = (charger_limit - (current - main_fuse)) | int %}
+            {% set my_max = (charger_limit - (charger_limit - charger_fuse)) | int %}
+            {% set prio = 0 if main_max < min_start_limit or my_max < min_start_limit
+                          else [main_max, my_max] | min %}
+          {% endif %}
+        {% endif %}
+        {% if (charger_state == 'connected_charging' and updates_ok)
+              or charger_state == 'connected_requesting' %}
+          {% set _max_pow = limit + (main_safe_level - current) | int %}
+          {% set _no_pow = 0 if _max_pow < min_start_limit else 666 %}
+          {% set limit = [_no_pow, _max_pow, charger_safe_level] | min %}
+        {% endif %}
+        {% if charger_state in ['connected_finished', 'disconnected', 'unknown'] %}
+          {% set limit = 0 %}
+        {% endif %}
+        {{ [prio | int if prio != 666 else limit | int, 0] | max }}
+
+      # ---- hourly peak limiting: plan once per hour, hold steady ----
+      # Spare kW kept when planning, and dead band before lowering. Makes the
+      # plan ignore normal standby variation (fridge, freezer, heat pump fan).
+      margin_kw: 0.1
+      target_kw: "{{ states(_peak_target) | float(5) }}"
+      secs: "{{ now().minute * 60 + now().second }}"
+      # The hourly utility meter resets a moment after :00; ignore its old value
+      used_kwh: "{{ 0 if secs < 30 else states(_energy_hour) | float(0) }}"
+      h_rem: "{{ (3600 - secs) / 3600 }}"
+      h_left: "{{ [ h_rem, 0.05 ] | max }}"
+      total_kw: >
+        {% set tp = states(_total_power) | float(0) %}
+        {{ tp / 1000 if state_attr(_total_power, 'unit_of_measurement') == 'W' else tp }}
+      ph: >
+        {# auto-detect phases: charger power vs current limit (1-phase assumed when idle) #}
+        {% set cp = states(_charge_power) | float(0) %}
+        {% set ckw = cp / 1000 if state_attr(_charge_power, 'unit_of_measurement') == 'W' else cp %}
+        {# 3-phase if more power than any 1-phase charge can give (> 4.2 kW),
+           or, once stable (5 min after a change), if power per amp says so #}
+        {% if ckw > 4.2 %}3
+        {% elif ckw > 0.5 and charger_limit >= 6 and updates_ok
+                and ckw * 1000 / 230 / [charger_limit, 16] | min > 1.5 %}3
+        {% else %}1{% endif %}
+      car_kw: >
+        {# the filtered charger power lags after a change: assume the car draws
+           at least the set current while it is charging #}
+        {% set cp = states(_charge_power) | float(0) %}
+        {% set ckw = cp / 1000 if state_attr(_charge_power, 'unit_of_measurement') == 'W' else cp %}
+        {% if ckw > 0.5 and charger_limit >= 6 and not updates_ok %}
+          {{ [ ckw, charger_limit * 0.23 * ph ] | max }}
+        {% else %}{{ ckw }}{% endif %}
+      house_kw: "{{ [ total_kw - car_kw, 0 ] | max }}"
+      # Highest steady current that uses the rest of this hour's budget (with spare)
+      peak_a: >
+        {# 3-phase: 1 A is 0.7 kW, so keep a larger spare to avoid 6<->7 A swings #}
+        {% set allowed_kw = (target_kw - used_kwh) / h_left - margin_kw * ph %}
+        {{ ((allowed_kw - house_kw) * 1000 / (230 * ph)) | round(0, 'floor') | int }}
+      peak_a_up: "{{ peak_a }}"
+      # Highest current that still fits without the planning spare (used when lowering)
+      peak_fit: >
+        {% set allowed_kw = (target_kw - used_kwh) / h_left %}
+        {{ ((allowed_kw - house_kw) * 1000 / (230 * ph)) | round(0, 'floor') | int }}
+      # How much faster than the budget allows the house+car is using power now
+      over_kw: "{{ total_kw - (target_kw - used_kwh) / ([ h_rem, 0.005 ] | max) }}"
+      # Has the level already been set during this clock hour?
+      planned_this_hour: >
+        {% set updated_on = as_datetime(state_attr(binary_sensor_installation, 'updated_on')) %}
+        {% set hour_start = utcnow().replace(minute=0, second=0, microsecond=0, tzinfo=None) %}
+        {{ updated_on is not none and updated_on >= hour_start }}
+
+      # ---- combine ----
+      new_limit: >
+        {% set f = fuse_out | int %}
+        {% set p = peak_a | int %}
+        {% set cur = charger_limit | int %}
+        {% set tid = trigger.id | default('tick') %}
+        {% if charger_state == 'connected_charging' %}
+          {% if f == 0 or used_kwh >= target_kw %}0
+          {% elif tid == 'sustained_over'
+                  or (h_rem < 0.15 and over_kw * h_rem > 0.03)
+                  or (ph > 1 and not updates_ok and peak_fit | int < cur - 1) %}
+            {# heading over the target for 3 minutes, or in the last 9 minutes of
+               the hour (no time left to compensate), or a 3-phase car turned out
+               to draw more than planned: lower to what fits, or pause #}
+            {% set pf = peak_fit | int %}
+            {% if pf >= 6 %}{{ [f, pf, cur] | min }}
+            {% elif used_kwh + (house_kw + 6 * 0.23 * ph) * h_rem <= target_kw + 0.03 %}
+              {# 6 A ends within the tolerance: keep charging at 6 A instead of pausing #}
+              {{ [f, 6] | min }}
+            {% else %}0
+            {% endif %}
+          {% elif not planned_this_hour or cur > f %}
+            {# new hour (or fuse): plan the steady level; 6 A minimum, the
+               sustained_over trigger pauses if that really doesn't fit #}
+            {% set want = [f, [p, 6] | max] | min %}
+            {# raising needs 5 min since last change; lowering is immediate #}
+            {{ cur if (want > cur and not updates_ok) else want }}
+          {% elif peak_a_up | int >= cur + 1 and cur + 1 <= f and secs < 3000 and updates_ok %}
+            {# leftover budget: step up to the highest level that can be held until
+               the end of the hour, and only with at least 10 minutes left #}
+            {{ [f, peak_a_up | int] | min }}
+          {% else %}{{ cur }}
+          {% endif %}
+        {% elif charger_state == 'connected_requesting' %}
+          {% if f < 6 %}0
+          {% elif cur >= 6 %}
+            {# start signal already sent, waiting for the car to begin drawing:
+               keep it (only lower if needed), do not switch it off again #}
+            {{ [cur, f, [p, 6] | max] | min }}
+          {% elif p >= 6 and updates_ok and secs < 3000 %}
+            {# new start only with at least 10 minutes left (no short bursts) #}
+            {{ [f, p] | min }}
+          {% else %}0
+          {% endif %}
+        {% elif charger_state in ['connected_finished', 'disconnected', 'unknown'] %}0
+        {% else %}{{ cur }}
+        {% endif %}
+
+  - condition: template
+    value_template: "{{ new_limit | int != charger_limit | int }}"
+
+  # Write the reason for every change to the logbook (shown on the available current entity)
+  - service: logbook.log
+    data:
+      name: "EV peak limiter"
+      entity_id: "{{ number_avail_curr }}"
+      message: >-
+        {{ charger_limit | int }} -> {{ new_limit | int }} A
+        ({{ trigger.id | default('tick') }}, {{ charger_state }}) |
+        used {{ used_kwh | round(2) }} kWh, total {{ total_kw | round(2) }} kW,
+        car {{ car_kw | round(2) }} kW, house {{ house_kw | round(2) }} kW, ph {{ ph }},
+        plan {{ peak_a }} A, fit {{ peak_fit }} A, fuse {{ fuse_out }} A,
+        target {{ target_kw }} kW, {{ (secs / 60) | int }} min into hour
+
+  - service: zaptec.limit_current
+    data:
+      device_id: "{{ my_device_id }}"
+      available_current: "{{ new_limit | int }}"
+
+mode: queued
+max: 3

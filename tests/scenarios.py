@@ -1,0 +1,146 @@
+"""Scenario tests for the blueprint.
+
+Run:  pip install pyyaml jinja2
+      python tests/scenarios.py [path/to/blueprint.yaml]
+
+Exits with code 1 if any hard problem is found (hour over target, main fuse
+exceeded, limit above the charger fuse, start/stop flip within 60 s, start in
+the last 10 minutes, dropped trigger). "STEP UP LOWERED SOON" is reported as a
+warning: it is expected when a load appears right after a step up, or for a
+3-phase car whose phase count is only known once it draws power.
+"""
+import os, sys, random, datetime as dt
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from harness import Sim
+
+PATH = sys.argv[1] if len(sys.argv) > 1 else os.path.join(
+    HERE, '..', 'blueprints', 'automation', 'zaptec_balancing_peak_limit.yaml')
+
+def standby(t):
+    base = 0.22 + (0.1 if (t.minute + t.hour * 60) % 40 < 15 else 0) + random.uniform(-0.02, 0.04)
+    return base
+
+def profile(extra_fn=lambda t: (0, None)):
+    def f(t):
+        kw, split = extra_fn(t)
+        sb = standby(t)
+        total = sb + kw
+        if split is None:
+            return total, (1/3, 1/3, 1/3)
+        # extra load on given phases
+        s = [sb / 3 + kw * split[i] for i in range(3)]
+        return total, tuple(x / total for x in s)
+    return f
+
+def between(t, a, b):
+    m = t.hour * 60 + t.minute
+    return a <= m < b
+
+S = []
+def scenario(fn):
+    S.append(fn); return fn
+
+@scenario
+def quiet_night():
+    s = Sim(PATH); s.house_fn = profile(); s.run(240); return 'Quiet night, start 22:00', s
+
+@scenario
+def start_mid_hour():
+    s = Sim(PATH, start=dt.datetime(2026, 11, 26, 22, 31, 10)); s.house_fn = profile(); s.run(120)
+    return 'Charging starts 22:31', s
+
+@scenario
+def start_late():
+    s = Sim(PATH, start=dt.datetime(2026, 11, 26, 22, 52, 0)); s.house_fn = profile(); s.run(70)
+    return 'Charging starts 22:52 (last 10 min)', s
+
+@scenario
+def evening_load():
+    s = Sim(PATH); s.house_fn = profile(lambda t: (0.35, None)); s.run(180); return 'Evening, house +0.35 kW all the time', s
+
+@scenario
+def dishwasher():
+    dw = lambda t: (2.0, (1, 0, 0)) if (between(t, 22*60+56, 23*60+12) or between(t, 23*60+35, 23*60+45)) else (0.05, None)
+    s = Sim(PATH); s.house_fn = profile(dw); s.run(150); return 'Dishwasher 22:56-23:12 and 23:35-23:45', s
+
+@scenario
+def kettles():
+    k = lambda t: (2.0, (0, 1, 0)) if any(between(t, a, a + 3) for a in (22*60+10, 22*60+48, 23*60+22, 23*60+57)) else (0, None)
+    s = Sim(PATH); s.house_fn = profile(k); s.run(150); return 'Kettle 3 min at 22:10, 22:48, 23:22, 23:57', s
+
+@scenario
+def oven_same_phase_guest_mode():
+    oven = lambda t: (4.5, (1, 0, 0)) if between(t, 22*60+20, 23*60+0) else (0, None)
+    s = Sim(PATH, target=20); s.house_fn = profile(oven); s.run(90)
+    return 'Target 20 (guest mode), oven 4.5 kW on the car phase', s
+
+@scenario
+def guest_3phase():
+    s = Sim(PATH, target=8, car_phases=3, car_max=16); s.house_fn = profile(); s.run(120)
+    return 'Guest 3-phase car, target 8 kW', s
+
+@scenario
+def guest_3phase_full():
+    s = Sim(PATH, target=20, car_phases=3, car_max=16, charger_fuse=25, charger_buffer=1)
+    s.house_fn = profile(); s.run(60)
+    return 'Guest 3-phase car, target 20, charger fuse 25', s
+
+@scenario
+def smart_off_on():
+    ev = {30: lambda s: setattr(s, 'smart_on', False), 75: lambda s: setattr(s, 'smart_on', True)}
+    s = Sim(PATH); s.house_fn = profile(); s.run(150, ev)
+    return 'EV Smart Charging off 22:30-23:15', s
+
+@scenario
+def car_full():
+    ev = {100: lambda s: setattr(s, 'car_full', True)}
+    s = Sim(PATH); s.house_fn = profile(); s.run(130, ev); return 'Car full at 23:40', s
+
+@scenario
+def sensor_glitch():
+    ev = {20: lambda s: setattr(s, 'unavailable_until', s.t + dt.timedelta(minutes=2)),
+          85: lambda s: setattr(s, 'unavailable_until', s.t + dt.timedelta(minutes=2))}
+    s = Sim(PATH); s.house_fn = profile(); s.run(120, ev); return 'Total power unavailable 2 min at 22:20 and 23:25', s
+
+@scenario
+def target_change():
+    ev = {15: lambda s: setattr(s, 'target', 3.0), 70: lambda s: setattr(s, 'target', 1.84)}
+    s = Sim(PATH); s.house_fn = profile(); s.run(120, ev); return 'Target 1.84 -> 3.0 at 22:15 -> 1.84 at 23:10', s
+
+@scenario
+def slow_car_start():
+    s = Sim(PATH, start_delay=120); s.house_fn = profile(); s.run(120); return 'Car takes 2 min to start', s
+
+@scenario
+def unplug_replug():
+    ev = {40: lambda s: setattr(s, 'connected', False), 50: lambda s: setattr(s, 'connected', True)}
+    s = Sim(PATH); s.house_fn = profile(); s.run(90, ev); return 'Unplugged 22:40-22:50', s
+
+@scenario
+def stale_meter_over():
+    # previous hour ends slightly over target while charging -> stale meter at :00
+    bump = lambda t: (0.6, None) if between(t, 22*60+57, 23*60) else (0, None)
+    s = Sim(PATH, meter_reset_lag=8); s.house_fn = profile(bump); s.run(90)
+    return 'Hour ends over target, meter resets 8 s late', s
+
+@scenario
+def guest_3phase_low_target():
+    s = Sim(PATH, target=5, car_phases=3, car_max=16); s.house_fn = profile(); s.run(90)
+    return 'Guest 3-phase car, target 5 kW', s
+
+if __name__ == '__main__':
+    hard = warn = 0
+    for fn in S:
+        name, sim = fn()
+        # in these scenarios the house alone (or a target change) makes the target unreachable
+        unreachable = name.startswith(('Dishwasher', 'Target 1.84', 'Hour ends over'))
+        txt, probs = sim.report(name, target_ok=not unreachable)
+        for p in probs:
+            if p.startswith('STEP UP LOWERED SOON'):
+                warn += 1
+            else:
+                hard += 1
+        print(txt); print()
+    print(f'HARD PROBLEMS: {hard}   WARNINGS: {warn}')
+    sys.exit(1 if hard else 0)
