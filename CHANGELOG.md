@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0 (2026-12-02)
+
+### Changed
+- **Pausing at the last possible moment.** When even 6 A doesn't fit for the rest of the hour, it no longer pauses after 3 minutes. It keeps charging and pauses at the last moment that still allows the needed pause plus a restart before the no-start window. The pause is just as long, but a temporary load (e.g. 20 minutes of cooking at 0.4 kW) often stops in time, so no pause is needed at all. Lowering steps above 6 A still uses the 3-minute delay.
+- **"Budget used up" allows the tolerance.** Charging no longer stops at :59 when the hour has used exactly the target.
+
+### Fixed
+- Right after a start, the lagging charger power could make the car count as house load. The car is now assumed to draw the set current until the reading settles.
+
 ## 1.1.0 (2026-11-28)
 
 ### Added

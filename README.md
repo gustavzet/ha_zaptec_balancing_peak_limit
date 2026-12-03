@@ -12,7 +12,8 @@ It is made for grid tariffs that charge for your highest hourly peaks (effektavg
 
 - **Plans one steady current per hour.** At the start of each hour, or when charging starts, it picks the highest current that uses the rest of the hour's budget, and holds it.
 - **Uses the whole budget without bursts.** When unused budget builds up, it steps up to a level that can be held until :00. It never steps up in the last 10 minutes, so there are no short peaks.
-- **Ignores short spikes, reacts to real load.** A kettle for a few minutes changes nothing. If the hour has been heading over the target for 3 minutes, or at once in the last 9 minutes of the hour, the current is lowered to what fits. If even 6 A doesn't fit, charging pauses.
+- **Ignores short spikes, reacts to real load.** A kettle for a few minutes changes nothing. If the hour has been heading over the target for 3 minutes, or at once in the last 9 minutes of the hour, the current is lowered to what fits.
+- **Pauses as late as possible.** If even 6 A doesn't fit, it keeps charging and pauses at the last moment that still allows a restart before the end of the hour. A pause is just as long either way, and a temporary load (cooking, a dishwasher cycle) often stops before then, so no pause is needed.
 - **Doesn't stop and start.** It never stops and restarts within minutes. A start signal is held while the car wakes up. After a pause it waits at least 5 minutes before starting again.
 - **Protects the fuses.** Main fuse and charger fuse balancing works as in the original and always has priority.
 - **Detects 1-phase and 3-phase cars** automatically.
@@ -78,7 +79,7 @@ All have defaults that match the recommended behaviour.
 |---|---|---|
 | Write changes to the logbook | on | Turn off once everything works, to keep the logbook clean |
 | Planning margin | 0.1 kW per phase | Higher if your standby load varies a lot (fewer mid-hour drops, slightly slower charging) |
-| Sustained over-target delay | 3 min | Longer to ignore longer loads, e.g. 5 min for a 4-minute kettle |
+| Sustained over-target delay | 3 min | Longer to ignore longer loads above 6 A, e.g. 5 min for a 4-minute kettle (pausing always waits until the last possible moment) |
 | Tolerance | 0.03 kWh | How far over the target an hour may end before it reacts or pauses |
 | Immediate-reaction window | 9 min | The last minutes of the hour with no delay before reacting |
 | No start or step-up window | 10 min | The last minutes of the hour with no new start or step-up |
@@ -98,8 +99,9 @@ expected at :00 = energy used this hour + power right now × time left
 |---|---|
 | New hour, or charging starts | Highest steady current for the rest of the hour (with a 0.1 kW margin per phase) |
 | Unused budget, at least 10 min left, 5 min since last change | Step up to the highest level that can be held until :00 |
-| Heading over the target for 3 minutes (the delay) | Lower to what fits; pause if not even 6 A fits (unless 6 A ends within the tolerance) |
-| Last 9 minutes (the window) and heading over | Same, but immediately |
+| Heading over the target for 3 minutes (the delay), above 6 A | Lower to what fits |
+| Not even 6 A fits for the rest of the hour | Keep 6 A until the last moment that still allows the needed pause plus a restart before the no-start window, then pause |
+| Last 9 minutes (the window) and heading over | Lower or pause immediately (unless 6 A ends within the tolerance) |
 | Car waiting to start | Hold the start signal; only lower it if it no longer fits |
 | Main or charger fuse | Lower or stop immediately, as in the original |
 

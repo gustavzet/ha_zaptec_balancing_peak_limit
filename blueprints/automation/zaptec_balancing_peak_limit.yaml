@@ -22,7 +22,10 @@ blueprint:
 
     - Short spikes (a kettle) are ignored. If the hour has been heading over
       the target for 3 minutes, or at once in the last 9 minutes, the current
-      is lowered to what fits, or charging pauses if even 6 A does not fit.
+      is lowered to what fits.
+
+    - If even 6 A does not fit, it pauses at the last possible moment that
+      still allows a restart, since the load may stop by itself.
 
     - Fuse protection works as in the original and always has priority.
 
@@ -147,7 +150,7 @@ blueprint:
             number: { min: 0, max: 0.5, step: 0.05, unit_of_measurement: kW, mode: box }
         input_sustained_delay:
           name: Sustained over-target delay
-          description: How long the hour must keep heading over the target before the current is lowered. Shorter loads are ignored.
+          description: How long the hour must keep heading over the target before the current is lowered (above 6 A). Shorter loads are ignored. Pausing waits until the last possible moment.
           default: { minutes: 3 }
           selector:
             duration: {}
@@ -294,7 +297,8 @@ action:
            at least the set current while it is charging #}
         {% set cp = states(_charge_power) | float(0) %}
         {% set ckw = cp / 1000 if state_attr(_charge_power, 'unit_of_measurement') == 'W' else cp %}
-        {% if ckw > 0.5 and charger_limit >= 6 and not updates_ok %}
+        {% if (ckw > 0.5 or charger_state == 'connected_charging')
+              and charger_limit >= 6 and not updates_ok %}
           {{ [ ckw, charger_limit * volts / 1000 * ph ] | max }}
         {% else %}{{ ckw }}{% endif %}
       house_kw: "{{ [ total_kw - car_kw, 0 ] | max }}"
@@ -310,6 +314,15 @@ action:
         {{ ((allowed_kw - house_kw) * 1000 / (volts * ph)) | round(0, 'floor') | int }}
       # How much faster than the budget allows the house+car is using power now
       over_kw: "{{ total_kw - (target_kw - used_kwh) / ([ h_rem, 0.005 ] | max) }}"
+      # Pausing at the last possible moment: if 6 A for the rest of the hour would
+      # go over the target, how long a pause is needed, and must it start now to
+      # still allow a restart before the no-start window?
+      kw_6a: "{{ 6 * volts / 1000 * ph }}"
+      over6_kwh: "{{ used_kwh + (house_kw + margin_kw * ph + kw_6a) * h_rem - target_kw }}"
+      pause_needed_h: "{{ ([over6_kwh, 0] | max) / kw_6a }}"
+      must_pause: >
+        {{ over6_kwh > tol_kwh and
+           h_rem <= [pause_needed_h, 5 / 60] | max + (3600 - no_start_secs) / 3600 + 1 / 60 }}
       # Has the level already been set during this clock hour?
       planned_this_hour: >
         {% set updated_on = as_datetime(state_attr(binary_sensor_installation, 'updated_on')) %}
@@ -323,17 +336,23 @@ action:
         {% set cur = charger_limit | int %}
         {% set tid = trigger.id | default('tick') %}
         {% if charger_state == 'connected_charging' %}
-          {% if f == 0 or used_kwh >= target_kw %}0
+          {% if f == 0 or used_kwh >= target_kw + tol_kwh %}0
           {% elif tid == 'sustained_over'
                   or (h_rem < end_window_h and over_kw * h_rem > tol_kwh)
-                  or (ph > 1 and not updates_ok and peak_fit | int < cur - 1) %}
+                  or (ph > 1 and not updates_ok and peak_fit | int < cur - 1)
+                  or (peak_fit | int < 6 and must_pause and updates_ok) %}
             {# heading over the target for 3 minutes, or in the last 9 minutes of
                the hour (no time left to compensate), or a 3-phase car turned out
-               to draw more than planned: lower to what fits, or pause #}
+               to draw more than planned, or the last moment to pause has come:
+               lower to what fits, or pause #}
             {% set pf = peak_fit | int %}
             {% if pf >= 6 %}{{ [f, pf, cur] | min }}
-            {% elif used_kwh + (house_kw + 6 * volts / 1000 * ph) * h_rem <= target_kw + tol_kwh %}
+            {% elif used_kwh + (house_kw + kw_6a) * h_rem <= target_kw + tol_kwh %}
               {# 6 A ends within the tolerance: keep charging at 6 A instead of pausing #}
+              {{ [f, 6] | min }}
+            {% elif not must_pause %}
+              {# a pause is needed, but it can wait: the load may stop by itself,
+                 and a later pause is just as long #}
               {{ [f, 6] | min }}
             {% else %}0
             {% endif %}
