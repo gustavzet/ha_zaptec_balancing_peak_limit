@@ -14,4 +14,5 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install pyyaml jinja2
+      - run: python tests/check_version.py
       - run: python tests/scenarios.py

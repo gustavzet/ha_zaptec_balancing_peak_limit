@@ -37,6 +37,10 @@ Every hour ends just under the target: 1.83–1.84 kWh. This is from the simulat
   - total import power (W or kW)
   - total imported energy (kWh)
 
+## Which version do I have?
+
+The blueprint description in Home Assistant starts with **Version x.y.z**. Compare it with the newest entry in [CHANGELOG.md](CHANGELOG.md). To update, open Settings → Automations & scenes → Blueprints, then ⋮ → **Re-import blueprint** on this blueprint, and reload automations.
+
 ## Installation
 
 1. Import the blueprint with the button above, or copy `blueprints/automation/zaptec_balancing_peak_limit.yaml` to `config/blueprints/automation/` and reload automations.

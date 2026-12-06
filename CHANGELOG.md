@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.1 (2026-12-06)
+
+### Added
+- **Version number in the blueprint description**, with a link to this changelog, so you can see in Home Assistant which version is installed (Settings → Automations & scenes → Blueprints, or when editing an automation that uses it).
+- **Version check in the tests:** the version in the blueprint description must match the newest entry in this changelog.
+
 ## 1.3.0 (2026-12-06)
 
 ### Changed

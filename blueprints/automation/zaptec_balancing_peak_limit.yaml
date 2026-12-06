@@ -3,6 +3,9 @@ blueprint:
   description: >
     # Zaptec load balancing with hourly peak limiting
 
+    **Version 1.3.1** ·
+    [Changelog](https://github.com/gustavzet/ha_zaptec_balancing_peak_limit/blob/main/CHANGELOG.md)
+
     Keeps your **hourly average power** under a target (for grid tariffs based
     on hourly peaks, e.g. Tekniska verken effektavgift) while charging as fast
     as that allows, with steady currents instead of constant up and down.
