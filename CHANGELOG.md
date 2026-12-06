@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0 (2026-12-06)
+
+### Changed
+- **A fresh start can start in the last 10 minutes of the hour.** Previously, plugging in at e.g. 11:50 waited until 12:00. Now only a restart after this automation's own pause waits for the next hour. A start counts as fresh when the automation hasn't changed the charger this hour, or when the charger's own state changed more than 2 minutes after the last current change (plugged in, new session). The 5 minutes between changes still applies.
+
+### Added
+- Test scenarios for plugging in late in the hour, and for unplugging and plugging in again after a peak pause.
+
 ## 1.2.0 (2026-12-02)
 
 ### Changed

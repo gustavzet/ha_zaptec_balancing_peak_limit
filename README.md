@@ -14,7 +14,7 @@ It is made for grid tariffs that charge for your highest hourly peaks (effektavg
 - **Uses the whole budget without bursts.** When unused budget builds up, it steps up to a level that can be held until :00. It never steps up in the last 10 minutes, so there are no short peaks.
 - **Ignores short spikes, reacts to real load.** A kettle for a few minutes changes nothing. If the hour has been heading over the target for 3 minutes, or at once in the last 9 minutes of the hour, the current is lowered to what fits.
 - **Pauses as late as possible.** If even 6 A doesn't fit, it keeps charging and pauses at the last moment that still allows a restart before the end of the hour. A pause is just as long either way, and a temporary load (cooking, a dishwasher cycle) often stops before then, so no pause is needed.
-- **Doesn't stop and start.** It never stops and restarts within minutes. A start signal is held while the car wakes up. After a pause it waits at least 5 minutes before starting again.
+- **Doesn't stop and start.** It never stops and restarts within minutes. A start signal is held while the car wakes up. After a pause it waits at least 5 minutes before starting again, and it doesn't restart in the last 10 minutes of the hour. A fresh start, when you plug in the car or a new charging session begins, can start at any time.
 - **Protects the fuses.** Main fuse and charger fuse balancing works as in the original and always has priority.
 - **Detects 1-phase and 3-phase cars** automatically.
 - **Explains itself.** Every change is written to the logbook with the reason and the key values.
@@ -82,7 +82,7 @@ All have defaults that match the recommended behaviour.
 | Sustained over-target delay | 3 min | Longer to ignore longer loads above 6 A, e.g. 5 min for a 4-minute kettle (pausing always waits until the last possible moment) |
 | Tolerance | 0.03 kWh | How far over the target an hour may end before it reacts or pauses |
 | Immediate-reaction window | 9 min | The last minutes of the hour with no delay before reacting |
-| No start or step-up window | 10 min | The last minutes of the hour with no new start or step-up |
+| No start or step-up window | 10 min | The last minutes of the hour with no restart after a peak pause and no step-up (a fresh start is always allowed) |
 | Grid voltage | 230 V | Used to convert amps to kW |
 
 Two values are fixed on purpose: **6 A minimum**, from the charging standard, and **at least 5 minutes between increases**, as in the original blueprint, to spare the Zaptec cloud API.
@@ -103,6 +103,8 @@ expected at :00 = energy used this hour + power right now × time left
 | Not even 6 A fits for the rest of the hour | Keep 6 A until the last moment that still allows the needed pause plus a restart before the no-start window, then pause |
 | Last 9 minutes (the window) and heading over | Lower or pause immediately (unless 6 A ends within the tolerance) |
 | Car waiting to start | Hold the start signal; only lower it if it no longer fits |
+| Fresh start (plugged in, new session) | Start at once with the highest current that fits until :00, also in the last 10 minutes |
+| Restart after a peak pause | At least 5 min after the pause and not in the last 10 minutes |
 | Main or charger fuse | Lower or stop immediately, as in the original |
 
 The hourly meter's old value is ignored for the first 30 seconds of each hour, since it resets a moment after :00.
@@ -129,7 +131,7 @@ house 0.3 kW, ph 1, plan 5 A, fit 6 A, fuse 15 A, target 1.84 kW, 0 min into hou
 
 ## Tests
 
-`tests/` contains a simulator that renders the blueprint's templates with Home Assistant-like type handling, and runs 18 scenarios: quiet night, evening load, dishwasher, kettles, guest mode with an oven on the car's phase, 3-phase guest cars, EV Smart Charging on/off, car full, unplugging, sensor dropouts, target changes, slow car start, a late meter reset, and non-default advanced settings. A full run takes a few seconds.
+`tests/` contains a simulator that renders the blueprint's templates with Home Assistant-like type handling, and runs 20 scenarios: quiet night, evening load, dishwasher, kettles, guest mode with an oven on the car's phase, 3-phase guest cars, EV Smart Charging on/off, car full, unplugging, sensor dropouts, target changes, slow car start, a late meter reset, non-default advanced settings, and plugging in late in the hour. A full run takes a few seconds.
 
 ```bash
 pip install pyyaml jinja2

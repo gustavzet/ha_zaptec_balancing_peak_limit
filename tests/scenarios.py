@@ -139,6 +139,23 @@ def custom_settings():
     s.run(60)
     return 'Custom settings: 5 min delay, 4 min kettle at 22:20', s
 
+@scenario
+def plug_in_late():
+    # fresh start at 22:52 must start at once (not wait for 23:00)
+    ev = {0: lambda s: setattr(s, 'connected', False), 52: lambda s: setattr(s, 'connected', True)}
+    s = Sim(PATH); s.house_fn = profile(); s.run(75, ev)
+    first = [t for t, o, n, *_ in s.log if o == 0 and n >= 6]
+    if not first or first[0].strftime('%H:%M') > '22:53':
+        s.events.append((s.t, 'FRESH START AT :52 DID NOT START AT ONCE'))
+    return 'Plugged in at 22:52 (fresh start in last 10 min)', s
+
+@scenario
+def replug_after_pause():
+    # evening load makes it pause late in the hour; unplug + replug at 22:52 is a fresh start
+    ev = {48: lambda s: setattr(s, 'connected', False), 52: lambda s: setattr(s, 'connected', True)}
+    s = Sim(PATH, target=1.75); s.house_fn = profile(lambda t: (0.3, None)); s.run(75, ev)
+    return 'Evening, unplug 22:48, plug in 22:52', s
+
 if __name__ == '__main__':
     hard = warn = 0
     for fn in S:

@@ -83,6 +83,7 @@ class Sim:
         self.over_since = None; self.over_fired = False
         self.log = []; self.events = []; self.max_phase = 0.0; self.max_limit = 0
         self.unavailable_until = None
+        self.mode_state = None; self.mode_changed_at = start - dt.timedelta(hours=3)
         self.house_fn = lambda t: (0.25, (1/3, 1/3, 1/3))
 
     # ---------- world ----------
@@ -106,6 +107,10 @@ class Sim:
         else:
             self.car_on_since = None
             self.car_a = 0.0
+        ms = self.car_state()
+        if ms != self.mode_state:
+            self.mode_state = ms
+            self.mode_changed_at = self.t
         house_kw, split = self.house_fn(self.t)
         self.house_kw = house_kw
         car_kw = self.car_a * getattr(self,'car_v',0.235) * self.car_phases
@@ -173,8 +178,18 @@ class Sim:
     def globals(self):
         t = self.t
         utc = t - dt.timedelta(hours=1)  # Stockholm winter = UTC+1
+        sim = self
+        class _StateObj:
+            def __init__(self, e):
+                self.state = sim.states(e)
+                # last_changed is timezone-aware UTC in Home Assistant
+                self.last_changed = (sim.mode_changed_at - dt.timedelta(hours=1)).replace(tzinfo=dt.timezone.utc) \
+                    if e == 'sensor.mode' else None
+        class _States:
+            def __call__(self, e): return sim.states(e)
+            def __getitem__(self, e): return _StateObj(e)
         return dict(
-            states=self.states, state_attr=self.state_attr,
+            states=_States(), state_attr=self.state_attr,
             now=lambda: t, utcnow=lambda: utc,
             as_datetime=lambda s: dt.datetime.fromisoformat(s) if isinstance(s, str) else s,
             timedelta=dt.timedelta,
@@ -267,7 +282,10 @@ class Sim:
             gap = (b[0] - a[0]).total_seconds()
             if gap <= 60 and ((a[1] == 0 and a[2] >= 6 and b[2] == 0) or (a[1] >= 6 and a[2] == 0 and b[2] >= 6)):
                 flips.append(f'{a[0]:%H:%M:%S} {a[1]}->{a[2]} then {b[0]:%H:%M:%S} ->{b[2]}')
-        late_starts = [f'{t:%H:%M:%S} 0->{n}' for t, o, n, *_ in self.log if o == 0 and n >= 6 and t.minute >= 50]
+        late_starts = []
+        for i, (t, o, n, tr, ctx) in enumerate(self.log):
+            if o == 0 and n >= 6 and t.minute >= 50 and not ctx.get('fresh_start'):
+                late_starts.append(f'{t:%H:%M:%S} 0->{n}')
         bursts = []
         for a, b in zip(self.log, self.log[1:]):
             if b[2] < a[2] and a[2] > a[1] and (b[0] - a[0]).total_seconds() < 600 and a[3] == 'tick' and a[0].minute < 50:

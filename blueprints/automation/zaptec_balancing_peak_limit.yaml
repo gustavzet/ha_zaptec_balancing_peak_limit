@@ -168,7 +168,7 @@ blueprint:
             number: { min: 0, max: 20, step: 1, unit_of_measurement: min, mode: slider }
         input_no_start_window:
           name: No start or step-up window
-          description: No new start or step-up in the last minutes of the hour, so every level is held long enough.
+          description: No restart after a peak-limiting pause and no step-up in the last minutes of the hour, so every level is held long enough. A fresh start (car plugged in, new charging session) can start at any time.
           default: 10
           selector:
             number: { min: 0, max: 20, step: 1, unit_of_measurement: min, mode: slider }
@@ -328,6 +328,14 @@ action:
         {% set updated_on = as_datetime(state_attr(binary_sensor_installation, 'updated_on')) %}
         {% set hour_start = utcnow().replace(minute=0, second=0, microsecond=0, tzinfo=None) %}
         {{ updated_on is not none and updated_on >= hour_start }}
+      # A fresh start (car plugged in, new charging session) rather than a restart
+      # after this automation paused: nothing changed this hour, or the charger's
+      # own state changed more than 2 minutes after the last current change
+      fresh_start: >
+        {% set updated_on = as_datetime(state_attr(binary_sensor_installation, 'updated_on')) %}
+        {% set mode_changed = states[sensor_charger_mode].last_changed %}
+        {{ not planned_this_hour or updated_on is none or mode_changed is none or
+           mode_changed.replace(tzinfo=None) > updated_on + timedelta(minutes=2) }}
 
       # ---- combine ----
       new_limit: >
@@ -374,8 +382,9 @@ action:
             {# start signal already sent, waiting for the car to begin drawing:
                keep it (only lower if needed), do not switch it off again #}
             {{ [cur, f, [p, 6] | max] | min }}
-          {% elif p >= 6 and updates_ok and secs < no_start_secs %}
-            {# new start only with at least 10 minutes left (no short bursts) #}
+          {% elif p >= 6 and updates_ok and (fresh_start or secs < no_start_secs) %}
+            {# a fresh start may start also late in the hour; a restart after this
+               automation paused needs at least 10 minutes left (no short bursts) #}
             {{ [f, p] | min }}
           {% else %}0
           {% endif %}
