@@ -3,7 +3,7 @@ blueprint:
   description: >
     # Zaptec load balancing with hourly peak limiting
 
-    **Version 1.3.2** ·
+    **Version 1.3.3** ·
     [Changelog](https://github.com/gustavzet/ha_zaptec_balancing_peak_limit/blob/main/CHANGELOG.md)
 
     Keeps your **hourly average power** under a target (for grid tariffs based
@@ -295,20 +295,34 @@ action:
         {% elif ckw > 0.5 and charger_limit >= 6 and updates_ok
                 and ckw * 1000 / volts / [charger_limit, 16] | min > 1.5 %}3
         {% else %}1{% endif %}
-      car_kw: >
-        {# the filtered charger power lags after a change: assume the car draws
-           at least the set current while it is charging. The reading can also be
-           stale (car not drawing yet), so the car never gets more than the meter's
-           total minus a minimum house load of 0.2 kW (standby) #}
+      # --- the meter and the charger report at different moments ---
+      # The HAN meter updates about every 10 s, the charger at its own pace, so right
+      # after a start, stop or current change the two can disagree for a while.
+      ckw_raw: >
         {% set cp = states(_charge_power) | float(0) %}
-        {% set ckw = cp / 1000 if state_attr(_charge_power, 'unit_of_measurement') == 'W' else cp %}
-        {% if (ckw > 0.5 or charger_state == 'connected_charging')
-              and charger_limit >= 6 and not updates_ok %}
-          {% set est = [ ckw, charger_limit * volts / 1000 * ph ] | max %}
+        {{ cp / 1000 if state_attr(_charge_power, 'unit_of_measurement') == 'W' else cp }}
+      change_age_s: >
+        {% set u = as_datetime(state_attr(binary_sensor_installation, 'updated_on')) %}
+        {{ 9999 if u is none else (utcnow().replace(tzinfo=None) - u).total_seconds() }}
+      mode_age_s: >
+        {% set lc = states[sensor_charger_mode].last_changed if states[sensor_charger_mode] is not none else none %}
+        {{ 9999 if lc is none else (utcnow() - lc).total_seconds() }}
+      # Charger reading ahead of the meter: the car draws more than the meter's total
+      readings_consistent: "{{ ckw_raw < 0.5 or ckw_raw <= total_kw - 0.05 }}"
+      # Meter ahead of the charger reading can't be seen in the values, so also wait
+      # 60 s after every current change and every charger state change
+      settled: "{{ readings_consistent and change_age_s > 60 and mode_age_s > 60 }}"
+      car_kw: >
+        {# right after a change, assume the car draws at least the set current
+           (covers the meter showing the car before the charger reading does);
+           never more than the meter's total (charger reading ahead of the meter) #}
+        {% if (ckw_raw > 0.5 or charger_state == 'connected_charging')
+              and charger_limit >= 6 and (not updates_ok or mode_age_s <= 60) %}
+          {% set est = [ ckw_raw, charger_limit * volts / 1000 * ph ] | max %}
         {% else %}
-          {% set est = ckw %}
+          {% set est = ckw_raw %}
         {% endif %}
-        {{ [ [ est, total_kw - 0.2 ] | min, 0 ] | max }}
+        {{ [ [ est, total_kw - 0.05 ] | min, 0 ] | max }}
       house_kw: "{{ [ total_kw - car_kw, 0 ] | max }}"
       # Highest steady current that uses the rest of this hour's budget (with spare)
       peak_a: >
@@ -356,7 +370,7 @@ action:
           {% elif tid == 'sustained_over'
                   or (h_rem < end_window_h and over_kw * h_rem > tol_kwh)
                   or (ph > 1 and not updates_ok and peak_fit | int < cur - 1)
-                  or (peak_fit | int < 6 and must_pause and updates_ok) %}
+                  or (peak_fit | int < 6 and must_pause and updates_ok and settled) %}
             {# heading over the target for 3 minutes, or in the last 9 minutes of
                the hour (no time left to compensate), or a 3-phase car turned out
                to draw more than planned, or the last moment to pause has come:
@@ -376,9 +390,10 @@ action:
             {# new hour (or fuse): plan the steady level; 6 A minimum, the
                sustained_over trigger pauses if that really doesn't fit #}
             {% set want = [f, [p, 6] | max] | min %}
-            {# raising needs 5 min since last change; lowering is immediate #}
-            {{ cur if (want > cur and not updates_ok) else want }}
-          {% elif peak_a_up | int >= cur + 1 and cur + 1 <= f and secs < no_start_secs and updates_ok %}
+            {# raising needs 5 min since last change and settled readings;
+               lowering is immediate #}
+            {{ cur if (want > cur and not (updates_ok and settled)) else want }}
+          {% elif peak_a_up | int >= cur + 1 and cur + 1 <= f and secs < no_start_secs and updates_ok and settled %}
             {# leftover budget: step up to the highest level that can be held until
                the end of the hour, and only with at least 10 minutes left #}
             {{ [f, peak_a_up | int] | min }}
@@ -388,9 +403,9 @@ action:
           {% if f < 6 %}0
           {% elif cur >= 6 %}
             {# start signal already sent, waiting for the car to begin drawing:
-               keep it (only lower if needed), do not switch it off again #}
-            {{ [cur, f, [p, 6] | max] | min }}
-          {% elif p >= 6 and updates_ok and (fresh_start or secs < no_start_secs) %}
+               keep it (only lower if needed, and only on settled readings) #}
+            {{ [cur, f, [p, 6] | max] | min if settled else [cur, f] | min }}
+          {% elif p >= 6 and updates_ok and readings_consistent and (fresh_start or secs < no_start_secs) %}
             {# a fresh start may start also late in the hour; a restart after this
                automation paused needs at least 10 minutes left (no short bursts) #}
             {{ [f, p] | min }}

@@ -158,21 +158,69 @@ def replug_after_pause():
 
 @scenario
 def stale_charge_power():
-    # Situation from a real log: the charger still reports 1.39 kW while the car is
-    # barely drawing (meter total 0.27 kW). The house load must not become 0 kW.
+    # Situation from a real log: the charger reports 1.39 kW while the meter total is
+    # still 0.27 kW (meter not updated yet). No step-up may be planned on these values.
     s = Sim(PATH, start=dt.datetime(2026, 11, 26, 23, 15, 20))
     s.house_fn = lambda t: (0.27, (1/3, 1/3, 1/3))
     s.limit = 6; s.car_a = 0.0; s.car_on_since = s.t
-    s.updated_on = s.t - dt.timedelta(hours=1, minutes=2)   # changed 2 min ago (UTC)
+    s.updated_on = s.t - dt.timedelta(hours=1, minutes=15)   # start signal set at 23:00 (UTC)
     s.used = 0.07
     s.step_world(0)
     s.reported_charge_w = 1390; s.next_charge_report = s.t + dt.timedelta(minutes=5)
-    s.car_state = lambda: 'connected_charging'                # Zaptec already says charging
+    s.car_state = lambda: 'connected_charging'
     ctx = s.run_automation('tick')
-    if ctx['house_kw'] < 0.15:
-        s.events.append((s.t, f"HOUSE LOAD UNDERESTIMATED: {ctx['house_kw']} kW (car {ctx['car_kw']} kW, total {ctx['total_kw']} kW)"))
+    new = int(str(ctx['new_limit']).split()[0])
+    if new > 6 and ctx['house_kw'] < 0.2:
+        s.events.append((s.t, f"STEP-UP PLANNED ON INCONSISTENT READINGS: 6 -> {new} A, house {ctx['house_kw']} kW"))
     s.hour_totals = []
     return 'Stale charger power reading (1.39 kW reported, meter total 0.27 kW)', s
+
+@scenario
+def charger_ahead_of_meter():
+    # Like a real log: charger reports within 3 s, HAN meter only every 10 s
+    s = Sim(PATH, meter_interval=10, charge_report='fast', charge_delay=3)
+    s.house_fn = profile(lambda t: (0.05, None)); s.run(120)
+    return 'Charger reading ahead of the meter (meter every 10 s)', s
+
+@scenario
+def meter_ahead_of_charger():
+    # The reverse: meter instant, charger reading 30 s late
+    s = Sim(PATH, meter_interval=0, charge_report='fast', charge_delay=30)
+    s.house_fn = profile(lambda t: (0.05, None)); s.run(120)
+    return 'Meter ahead of the charger reading (charger 30 s late)', s
+
+@scenario
+def evening_meter_ahead():
+    # Evening load + charger reading 30 s late: must not pause because the car looks like house load
+    s = Sim(PATH, target=1.75, meter_interval=10, charge_report='fast', charge_delay=30)
+    s.house_fn = profile(lambda t: (0.3, None)); s.run(120)
+    return 'Evening, target 1.75, charger reading 30 s late', s
+
+def _smart_start(meter_interval, charge_delay, house=0.27):
+    ev = {0: lambda s: setattr(s, 'smart_on', False), 15: lambda s: setattr(s, 'smart_on', True)}
+    s = Sim(PATH, target=1.75, start_delay=17, meter_interval=meter_interval,
+            charge_report='fast', charge_delay=charge_delay)
+    s.house_fn = lambda t: (house, (1/3, 1/3, 1/3))
+    s.run(60, ev)
+    # the first step-up after the car starts must fit the real house load
+    ups = [(t, o, n, ctx) for t, o, n, tr, ctx in s.log if o >= 6 and n > o]
+    if ups:
+        t, o, n, ctx = ups[0]
+        h_rem = (3600 - (t.minute * 60 + t.second)) / 3600
+        need = (house + n * 0.235) * h_rem + s.used_at(t) - 1.75 if hasattr(s, 'used_at') else 0
+        if ctx['house_kw'] < house - 0.1:
+            s.events.append((t, f"STEP-UP {o}->{n} A PLANNED WITH HOUSE {ctx['house_kw']} kW (real {house})"))
+    return s
+
+@scenario
+def smart_start_charger_ahead():
+    s = _smart_start(meter_interval=10, charge_delay=3)
+    return 'Smart charging starts 22:15, charger reading ahead of meter', s
+
+@scenario
+def smart_start_meter_ahead():
+    s = _smart_start(meter_interval=0, charge_delay=30)
+    return 'Smart charging starts 22:15, meter ahead of charger reading', s
 
 if __name__ == '__main__':
     hard = warn = 0

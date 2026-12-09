@@ -113,6 +113,8 @@ expected at :00 = energy used this hour + power right now × time left
 
 The hourly meter's old value is ignored for the first 30 seconds of each hour, since it resets a moment after :00.
 
+**Readings that don't agree yet.** The HAN meter updates about every 10 seconds, and the charger reports at its own pace. So right after a start, stop or current change, one of them can show the new situation before the other. Planning, step-ups, starting from a held start signal and pausing for the peak therefore wait until the readings are consistent, i.e. the car doesn't draw more than the meter's total, and at least 60 seconds have passed since the last current change and the last charger state change. Fuse protection, "budget used up", lowering at the start of an hour and the 3-minute rule are not delayed.
+
 ## Logbook
 
 Each change looks like this:

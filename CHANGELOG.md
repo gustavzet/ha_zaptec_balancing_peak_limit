@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.3.3 (2026-12-09)
+
+### Changed
+- **Waits for consistent readings instead of guessing.** The HAN meter updates about every 10 s and the charger at its own pace, so right after a change one can be ahead of the other. In a real log the car had started (charger 1.39 kW) while the meter still showed 0.27 kW, which led to a step-up from 6 to 9 A instead of 8 A. Planning, step-ups, lowering a held start signal and pausing for the peak now wait until:
+  - the charger reading is not higher than the meter's total (charger ahead of the meter), and
+  - at least 60 s have passed since the last current change and the last charger state change (meter ahead of the charger reading, which can't be seen in the values).
+  Fuse protection, "budget used up", lowering at the start of an hour and the 3-minute rule still act at once. A new start only waits if the readings clearly disagree.
+- This replaces the fixed 0.2 kW minimum house load from 1.3.2, so nothing depends on a particular house's standby load.
+
+### Added
+- The test harness can model sensor timing: HAN meter sampled every 10 s, charger power reported a few seconds early or 30 s late.
+- Test scenarios for EV Smart Charging starting the car mid-hour with the charger reading ahead of, or behind, the meter.
+
 ## 1.3.2 (2026-12-09)
 
 ### Fixed

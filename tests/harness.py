@@ -42,7 +42,8 @@ def jint(v, default=0):
 class Sim:
     def __init__(self, path, *, target=1.84, main_fuse=25, safe_buffer=2,
                  charger_fuse=16, charger_buffer=1, car_max=16, car_phases=1,
-                 start_delay=40, meter_reset_lag=3, seed=1, start=dt.datetime(2026, 11, 26, 22, 0, 0)):
+                 start_delay=40, meter_reset_lag=3, seed=1, start=dt.datetime(2026, 11, 26, 22, 0, 0),
+                 meter_interval=0, charge_report='filtered', charge_delay=0):
         self.bp = yaml.load(open(path), Loader=_L)
         self.v1 = self.bp['action'][0]['variables']
         self.v2 = self.bp['action'][1]['variables']
@@ -73,6 +74,10 @@ class Sim:
         self.target = target
         self.car_max = car_max; self.car_phases = car_phases; self.start_delay = start_delay
         self.meter_reset_lag = meter_reset_lag
+        # sensor timing: meter sampled every meter_interval s (0 = instant);
+        # charger power 'filtered' (2 min avg, every 60 s) or 'fast' (actual value after charge_delay s)
+        self.meter_interval = meter_interval; self.charge_report = charge_report; self.charge_delay = charge_delay
+        self.meter_total = None; self.next_meter = start; self.car_hist_t = []
         random.seed(seed)
         self.t = start
         self.limit = 0; self.updated_on = start - dt.timedelta(hours=2)
@@ -115,6 +120,12 @@ class Sim:
         self.house_kw = house_kw
         car_kw = self.car_a * getattr(self,'car_v',0.235) * self.car_phases
         self.total_kw = house_kw + car_kw
+        if self.meter_interval:
+            if self.meter_total is None or self.t >= self.next_meter:
+                self.meter_total = self.total_kw
+                self.next_meter = self.t + dt.timedelta(seconds=self.meter_interval)
+        else:
+            self.meter_total = self.total_kw
         # phase currents (house split + car on L1, or all phases)
         ph = [house_kw * 1000 * s / 230 for s in split]
         if self.car_phases == 1:
@@ -131,9 +142,14 @@ class Sim:
             self.max_phase = max(self.max_phase, max(ph))
         # energy
         self.used += self.total_kw * sec / 3600
-        # charge power reported by Zaptec cloud: 2 min average, published every 60 s
+        # charge power reported by Zaptec cloud
         self.charge_hist.append(car_kw * 1000); self.charge_hist = self.charge_hist[-24:]
-        if self.t >= self.next_charge_report:
+        self.car_hist_t.append((self.t, car_kw * 1000)); self.car_hist_t = self.car_hist_t[-200:]
+        if self.charge_report == 'fast':
+            old = [w for (tt, w) in self.car_hist_t if (self.t - tt).total_seconds() >= self.charge_delay]
+            if old and self.t >= self.next_charge_report:
+                self.reported_charge_w = old[-1]
+        elif self.t >= self.next_charge_report:
             self.reported_charge_w = sum(self.charge_hist) / len(self.charge_hist)
             self.next_charge_report = self.t + dt.timedelta(seconds=60)
 
@@ -156,7 +172,7 @@ class Sim:
         if e == '__in__input_total_power':
             if self.unavailable_until and self.t < self.unavailable_until:
                 return 'unavailable'
-            return str(round(self.total_kw, 3))
+            return str(round(self.meter_total, 3))
         return {
             '__in__input_main_current_l1': str(round(self.phase_a[0], 1)),
             '__in__input_main_current_l2': str(round(self.phase_a[1], 1)),
@@ -190,7 +206,7 @@ class Sim:
             def __getitem__(self, e): return _StateObj(e)
         return dict(
             states=_States(), state_attr=self.state_attr,
-            now=lambda: t, utcnow=lambda: utc,
+            now=lambda: t, utcnow=lambda: utc.replace(tzinfo=dt.timezone.utc),  # aware, as in HA
             as_datetime=lambda s: dt.datetime.fromisoformat(s) if isinstance(s, str) else s,
             timedelta=dt.timedelta,
         )
