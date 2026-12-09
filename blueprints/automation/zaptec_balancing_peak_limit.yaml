@@ -3,7 +3,7 @@ blueprint:
   description: >
     # Zaptec load balancing with hourly peak limiting
 
-    **Version 1.3.1** ·
+    **Version 1.3.2** ·
     [Changelog](https://github.com/gustavzet/ha_zaptec_balancing_peak_limit/blob/main/CHANGELOG.md)
 
     Keeps your **hourly average power** under a target (for grid tariffs based
@@ -297,13 +297,18 @@ action:
         {% else %}1{% endif %}
       car_kw: >
         {# the filtered charger power lags after a change: assume the car draws
-           at least the set current while it is charging #}
+           at least the set current while it is charging. The reading can also be
+           stale (car not drawing yet), so the car never gets more than the meter's
+           total minus a minimum house load of 0.2 kW (standby) #}
         {% set cp = states(_charge_power) | float(0) %}
         {% set ckw = cp / 1000 if state_attr(_charge_power, 'unit_of_measurement') == 'W' else cp %}
         {% if (ckw > 0.5 or charger_state == 'connected_charging')
               and charger_limit >= 6 and not updates_ok %}
-          {{ [ ckw, charger_limit * volts / 1000 * ph ] | max }}
-        {% else %}{{ ckw }}{% endif %}
+          {% set est = [ ckw, charger_limit * volts / 1000 * ph ] | max %}
+        {% else %}
+          {% set est = ckw %}
+        {% endif %}
+        {{ [ [ est, total_kw - 0.2 ] | min, 0 ] | max }}
       house_kw: "{{ [ total_kw - car_kw, 0 ] | max }}"
       # Highest steady current that uses the rest of this hour's budget (with spare)
       peak_a: >

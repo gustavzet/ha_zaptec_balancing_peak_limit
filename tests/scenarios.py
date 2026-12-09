@@ -156,6 +156,24 @@ def replug_after_pause():
     s = Sim(PATH, target=1.75); s.house_fn = profile(lambda t: (0.3, None)); s.run(75, ev)
     return 'Evening, unplug 22:48, plug in 22:52', s
 
+@scenario
+def stale_charge_power():
+    # Situation from a real log: the charger still reports 1.39 kW while the car is
+    # barely drawing (meter total 0.27 kW). The house load must not become 0 kW.
+    s = Sim(PATH, start=dt.datetime(2026, 11, 26, 23, 15, 20))
+    s.house_fn = lambda t: (0.27, (1/3, 1/3, 1/3))
+    s.limit = 6; s.car_a = 0.0; s.car_on_since = s.t
+    s.updated_on = s.t - dt.timedelta(hours=1, minutes=2)   # changed 2 min ago (UTC)
+    s.used = 0.07
+    s.step_world(0)
+    s.reported_charge_w = 1390; s.next_charge_report = s.t + dt.timedelta(minutes=5)
+    s.car_state = lambda: 'connected_charging'                # Zaptec already says charging
+    ctx = s.run_automation('tick')
+    if ctx['house_kw'] < 0.15:
+        s.events.append((s.t, f"HOUSE LOAD UNDERESTIMATED: {ctx['house_kw']} kW (car {ctx['car_kw']} kW, total {ctx['total_kw']} kW)"))
+    s.hour_totals = []
+    return 'Stale charger power reading (1.39 kW reported, meter total 0.27 kW)', s
+
 if __name__ == '__main__':
     hard = warn = 0
     for fn in S:

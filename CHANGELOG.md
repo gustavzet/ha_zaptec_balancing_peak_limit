@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.2 (2026-12-09)
+
+### Fixed
+- **Stale charger power readings no longer hide the house load.** The reported charger power can be stale, e.g. still showing 1.4 kW while the car has not started drawing yet. The house load then became 0 kW in the calculation, and a step-up could be one step too high. The car's share is now capped at the meter's total minus a minimum house load of 0.2 kW (standby).
+
+### Added
+- Test scenario with a stale charger power reading at a start.
+
 ## 1.3.1 (2026-12-06)
 
 ### Added
