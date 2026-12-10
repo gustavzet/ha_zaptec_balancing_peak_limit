@@ -3,7 +3,7 @@ blueprint:
   description: >
     # Zaptec load balancing with hourly peak limiting
 
-    **Version 1.3.3** ·
+    **Version 1.3.4** ·
     [Changelog](https://github.com/gustavzet/ha_zaptec_balancing_peak_limit/blob/main/CHANGELOG.md)
 
     Keeps your **hourly average power** under a target (for grid tariffs based
@@ -187,6 +187,11 @@ trigger_variables:
   t_total: !input input_total_power
   t_target: !input input_peak_target
   t_tol: !input input_tolerance_kwh
+  t_charge: !input input_charge_power
+  t_margin: !input input_margin_kw
+  t_voltage: !input input_voltage
+  t_no_start: !input input_no_start_window
+  t_delay: !input input_sustained_delay
 
 trigger:
   - platform: time_pattern
@@ -202,6 +207,32 @@ trigger:
       {# false during the first minute of each hour, so the delay timer
          never carries over from the previous hour #}
       {{ s >= 60 and states(t_energy) | float(0) + kw * (3600 - s) / 3600 > states(t_target) | float(99) + t_tol | float(0.03) }}
+    for: !input input_sustained_delay
+  # The last possible moment to pause has come, and the reason has lasted as long as
+  # the delay (so a short spike does not cause a pause). The deadline is moved
+  # earlier by the delay plus 3 minutes of slack, so the pause and the restart
+  # still fit before the no-start window.
+  - platform: template
+    id: pause_deadline
+    value_template: >
+      {% set s = now().minute * 60 + now().second %}
+      {% set h_rem = (3600 - s) / 3600 %}
+      {% set tp = states(t_total) | float(0) %}
+      {% set total = tp / 1000 if state_attr(t_total, 'unit_of_measurement') == 'W' else tp %}
+      {% set cp = states(t_charge) | float(0) %}
+      {% set car = cp / 1000 if state_attr(t_charge, 'unit_of_measurement') == 'W' else cp %}
+      {% set ph = 3 if car > 4.2 else 1 %}
+      {% set kw6 = 6 * (t_voltage | float(230)) / 1000 * ph %}
+      {% set house = [total - car, 0] | max %}
+      {% set over6 = states(t_energy) | float(0)
+                     + (house + (t_margin | float(0.1)) * ph + kw6) * h_rem
+                     - states(t_target) | float(99) %}
+      {% set d = t_delay if t_delay is mapping else {} %}
+      {% set delay_h = ((d.hours | default(0)) * 3600 + (d.minutes | default(0)) * 60
+                        + (d.seconds | default(0))) / 3600 %}
+      {% set deadline_h = [ [over6, 0] | max / kw6, 5 / 60 ] | max
+                          + (t_no_start | float(10)) / 60 + 3 / 60 + delay_h %}
+      {{ s >= 60 and car > 0.5 and over6 > t_tol | float(0.03) and h_rem <= deadline_h }}
     for: !input input_sustained_delay
 
 action:
@@ -370,7 +401,7 @@ action:
           {% elif tid == 'sustained_over'
                   or (h_rem < end_window_h and over_kw * h_rem > tol_kwh)
                   or (ph > 1 and not updates_ok and peak_fit | int < cur - 1)
-                  or (peak_fit | int < 6 and must_pause and updates_ok and settled) %}
+                  or tid == 'pause_deadline' %}
             {# heading over the target for 3 minutes, or in the last 9 minutes of
                the hour (no time left to compensate), or a 3-phase car turned out
                to draw more than planned, or the last moment to pause has come:
@@ -380,7 +411,7 @@ action:
             {% elif used_kwh + (house_kw + kw_6a) * h_rem <= target_kw + tol_kwh %}
               {# 6 A ends within the tolerance: keep charging at 6 A instead of pausing #}
               {{ [f, 6] | min }}
-            {% elif not must_pause %}
+            {% elif not (must_pause or tid == 'pause_deadline') %}
               {# a pause is needed, but it can wait: the load may stop by itself,
                  and a later pause is just as long #}
               {{ [f, 6] | min }}

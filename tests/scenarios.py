@@ -134,7 +134,7 @@ def custom_settings():
     # Advanced inputs: 5 min delay ignores a 4 min kettle; logbook off
     k = lambda t: (2.0, (0, 1, 0)) if between(t, 22*60+20, 22*60+24) else (0, None)
     s = Sim(PATH); s.house_fn = profile(k)
-    s.trig_for = 300
+    s.trig_for_override = 300
     s.overrides = {'_logbook': False}
     s.run(60)
     return 'Custom settings: 5 min delay, 4 min kettle at 22:20', s
@@ -221,6 +221,15 @@ def smart_start_charger_ahead():
 def smart_start_meter_ahead():
     s = _smart_start(meter_interval=0, charge_delay=30)
     return 'Smart charging starts 22:15, meter ahead of charger reading', s
+
+@scenario
+def short_spike_early():
+    # Real log: a 1.5 kW spike for about 15 s early in the hour paused charging (projected as lasting all hour)
+    spike = lambda t: (1.25, None) if (t.hour, t.minute) == (22, 10) and t.second < 15 else (0, None)
+    s = Sim(PATH, target=1.75); s.house_fn = profile(spike); s.run(60)
+    if any(o >= 6 and n == 0 for t, o, n, *_ in s.log):
+        s.events.append((s.t, 'PAUSED BY A 15-SECOND SPIKE'))
+    return 'Short 1.5 kW spike (15 s) at 22:10', s
 
 if __name__ == '__main__':
     hard = warn = 0

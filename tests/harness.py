@@ -55,15 +55,18 @@ class Sim:
                     self.defaults[k2] = v2.get('default')
             elif isinstance(v, dict):
                 self.defaults[k] = v.get('default')
-        trig = [t for t in self.bp['trigger'] if t.get('id') == 'sustained_over']
-        self.trig_tpl = trig[0]['value_template'] if trig else None
-        tf = trig[0].get('for') if trig else None
-        if isinstance(tf, str) and tf.startswith('__in__'):
-            tf = self.defaults.get(tf[6:])
-        if isinstance(tf, dict):
-            self.trig_for = tf.get('hours', 0) * 3600 + tf.get('minutes', 0) * 60 + tf.get('seconds', 0)
-        else:
-            self.trig_for = 180
+        # template triggers (sustained_over, pause_deadline, ...) with their 'for'
+        self.tpl_triggers = []
+        for tr in self.bp['trigger']:
+            if tr.get('platform') == 'template':
+                tf = tr.get('for')
+                if isinstance(tf, str) and tf.startswith('__in__'):
+                    tf = self.defaults.get(tf[6:])
+                secs = (tf.get('hours', 0) * 3600 + tf.get('minutes', 0) * 60 + tf.get('seconds', 0)) if isinstance(tf, dict) else 0
+                self.tpl_triggers.append({'id': tr.get('id'), 'tpl': tr['value_template'], 'for': secs,
+                                          'since': None, 'fired': False})
+        self.trig_tpl = bool(self.tpl_triggers)
+        self.trig_for = self.tpl_triggers[0]['for'] if self.tpl_triggers else 180
         self._tpl_cache = {}
         self.mode = self.bp.get('mode', 'single')
         self.env = Environment()
@@ -254,13 +257,20 @@ class Sim:
             self.updated_on = self.t - dt.timedelta(hours=1) + dt.timedelta(seconds=3)
         return ctx
 
-    def trigger_true(self):
-        if not self.trig_tpl:
-            return False
-        ctx = {'t_energy': '__in__input_energy_this_hour', 't_total': '__in__input_total_power',
-               't_target': '__in__input_peak_target',
-               't_tol': self.defaults.get('input_tolerance_kwh', 0.03)}
-        return bool(self.render(self.trig_tpl, ctx))
+    def trigger_ctx(self):
+        ctx = {}
+        for k, v in (self.bp.get('trigger_variables') or {}).items():
+            name = v[6:] if isinstance(v, str) and v.startswith('__in__') else None
+            if name and name in self.defaults and self.defaults[name] is not None:
+                ctx[k] = self.defaults[name]          # advanced setting -> its default
+            else:
+                ctx[k] = v                            # entity input -> entity id
+        if getattr(self, 'trig_for_override', None) is not None:
+            ctx['t_delay'] = {'seconds': self.trig_for_override}
+        return ctx
+
+    def trigger_true(self, tpl):
+        return bool(self.render(tpl, self.trigger_ctx()))
 
     def run(self, minutes, events=None, step=5):
         """events: {minute_offset: callable(sim)}"""
@@ -270,19 +280,17 @@ class Sim:
             m = int((self.t - t0).total_seconds() // 60); s = int((self.t - t0).total_seconds())
             if s % 60 == 0 and m in events:
                 events.pop(m)(self)
-            # template trigger with for: 3 min
-            if self.trigger_true():
-                if self.over_since is None:
-                    self.over_since = self.t; self.over_fired = False
-                if not self.over_fired and (self.t - self.over_since).total_seconds() >= self.trig_for:
-                    self.over_fired = True
-                    collides = self.t.second % 20 == 0  # a tick run in progress at the same time
-                    if self.mode == 'single' and collides:
-                        self.events.append((self.t, 'sustained_over DROPPED (mode single)'))
-                    else:
-                        self.run_automation('sustained_over')
-            else:
-                self.over_since = None
+            # template triggers with 'for' (fire once when true for that long)
+            for tr in self.tpl_triggers:
+                need = self.trig_for_override if getattr(self, 'trig_for_override', None) is not None else tr['for']
+                if self.trigger_true(tr['tpl']):
+                    if tr['since'] is None:
+                        tr['since'] = self.t; tr['fired'] = False
+                    if not tr['fired'] and (self.t - tr['since']).total_seconds() >= need:
+                        tr['fired'] = True
+                        self.run_automation(tr['id'])   # mode: queued, never dropped
+                else:
+                    tr['since'] = None
             if self.t.second % 20 == 0:
                 self.run_automation('tick')
             self.tick_clock(step)

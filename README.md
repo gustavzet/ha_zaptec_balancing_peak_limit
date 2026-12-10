@@ -104,7 +104,7 @@ expected at :00 = energy used this hour + power right now × time left
 | New hour, or charging starts | Highest steady current for the rest of the hour (with a 0.1 kW margin per phase) |
 | Unused budget, at least 10 min left, 5 min since last change | Step up to the highest level that can be held until :00 |
 | Heading over the target for 3 minutes (the delay), above 6 A | Lower to what fits |
-| Not even 6 A fits for the rest of the hour | Keep 6 A until the last moment that still allows the needed pause plus a restart before the no-start window, then pause |
+| Not even 6 A fits for the rest of the hour | Keep 6 A until the last moment that still allows the needed pause plus a restart before the no-start window, then pause. The reason must have lasted as long as the delay (3 min), so a short spike does not cause a pause |
 | Last 9 minutes (the window) and heading over | Lower or pause immediately (unless 6 A ends within the tolerance) |
 | Car waiting to start | Hold the start signal; only lower it if it no longer fits |
 | Fresh start (plugged in, new session) | Start at once with the highest current that fits until :00, also in the last 10 minutes |

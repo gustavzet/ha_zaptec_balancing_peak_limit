@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.4 (2026-12-10)
+
+### Fixed
+- **A short spike could pause charging.** "Pause at the last possible moment" assumed that the house load at that instant would last for the rest of the hour. A 1.5 kW spike lasting about 15 s early in the hour then looked like it needed a 47-minute pause starting at once, so charging paused for 5 minutes for nothing. The pause decision is now a template trigger (`pause_deadline`) that must have been true for the sustained over-target delay (default 3 min). The deadline is moved earlier by the same delay, so a pause for a lasting load still fits.
+
+### Added
+- Test scenario for a 15-second spike early in the hour. The test harness now emulates all template triggers of the blueprint.
+
 ## 1.3.3 (2026-12-09)
 
 ### Changed
